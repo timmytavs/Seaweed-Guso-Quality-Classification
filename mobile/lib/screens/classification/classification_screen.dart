@@ -926,44 +926,12 @@ class _ClassificationScreenState extends State<ClassificationScreen> {
 
           const SizedBox(height: AppSpacing.md),
 
-          if (result.hasQualityGrade || result.hasFreshness) ...[
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final useSingleColumn = constraints.maxWidth < 300;
-
-                final qualityCard = _buildResultMetricCard(
-                  context,
-                  icon: Icons.workspace_premium_outlined,
-                  label: 'Quality Grade',
-                  value: result.qualityGrade ?? 'Not Available',
-                );
-
-                final freshnessCard = _buildResultMetricCard(
-                  context,
-                  icon: Icons.eco_outlined,
-                  label: 'Freshness',
-                  value: result.freshness ?? 'Not Available',
-                );
-
-                if (useSingleColumn) {
-                  return Column(
-                    children: [
-                      qualityCard,
-                      const SizedBox(height: AppSpacing.sm),
-                      freshnessCard,
-                    ],
-                  );
-                }
-
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(child: qualityCard),
-                    const SizedBox(width: AppSpacing.sm),
-                    Expanded(child: freshnessCard),
-                  ],
-                );
-              },
+          if (result.hasQualityGrade) ...[
+            _buildResultMetricCard(
+              context,
+              icon: Icons.workspace_premium_outlined,
+              label: 'Quality Grade',
+              value: result.qualityGrade!,
             ),
             const SizedBox(height: AppSpacing.sm),
           ],

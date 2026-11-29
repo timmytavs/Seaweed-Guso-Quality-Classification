@@ -84,3 +84,54 @@ def fetch_saved_image(db: Session, user_id: int, classification_id: int):
         "file_name": image.file_name,
         "mime_type": image.mime_type,
     }
+
+
+def delete_saved_history(db: Session, user_id: int) -> dict[str, int]:
+    """Permanently delete this user's saved classifications and image bytes.
+
+    Only saved records belonging to ``user_id`` are eligible. Image rows are
+    removed first to respect their foreign key to classification records.
+    Both deletions are committed together, or rolled back on error.
+
+    This function must only be called with a verified, authenticated user ID.
+    """
+    try:
+        saved_ids = [
+            row[0]
+            for row in (
+                db.query(ClassificationRecord.classification_id)
+                .filter(
+                    ClassificationRecord.user_id == user_id,
+                    ClassificationRecord.is_saved.is_(True),
+                )
+                .all()
+            )
+        ]
+
+        if not saved_ids:
+            return {"deleted_records": 0, "deleted_images": 0}
+
+        deleted_images = (
+            db.query(ClassificationImage)
+            .filter(ClassificationImage.classification_id.in_(saved_ids))
+            .delete(synchronize_session=False)
+        )
+
+        deleted_records = (
+            db.query(ClassificationRecord)
+            .filter(
+                ClassificationRecord.user_id == user_id,
+                ClassificationRecord.is_saved.is_(True),
+                ClassificationRecord.classification_id.in_(saved_ids),
+            )
+            .delete(synchronize_session=False)
+        )
+
+        db.commit()
+        return {
+            "deleted_records": deleted_records,
+            "deleted_images": deleted_images,
+        }
+    except Exception:
+        db.rollback()
+        raise

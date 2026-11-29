@@ -1,3 +1,4 @@
+
 """Authenticated endpoints for saved gUSo classification history."""
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -7,7 +8,11 @@ from sqlalchemy.orm import Session
 from app.core.auth_dependencies import get_current_user
 from app.database.database import get_db
 from app.database.models import User
-from app.services.history_service import fetch_history, fetch_saved_image
+from app.services.history_service import (
+    delete_saved_history,
+    fetch_history,
+    fetch_saved_image,
+)
 
 
 router = APIRouter(
@@ -29,6 +34,28 @@ def get_my_history(
     return {
         "user_id": current_user.user_id,
         "records": records,
+    }
+
+
+@router.delete("/me")
+def delete_my_saved_history(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Permanently delete only the authenticated user's saved history.
+
+    The service deletes associated image rows and classification records
+    within one database transaction. An empty history is safe to clear.
+    """
+    deletion = delete_saved_history(
+        db=db,
+        user_id=current_user.user_id,
+    )
+
+    return {
+        "message": "Saved classification history cleared.",
+        "deleted_records": deletion["deleted_records"],
+        "deleted_images": deletion["deleted_images"],
     }
 
 

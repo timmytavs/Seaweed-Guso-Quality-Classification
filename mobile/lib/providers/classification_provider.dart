@@ -22,6 +22,7 @@ class ClassificationProvider extends ChangeNotifier {
   ClassificationRecord? _selectedRecord;
 
   bool _isLoadingHistory = false;
+  bool _isDeletingHistory = false;
   bool _historyLoaded = false;
   bool _historyLoadScheduled = false;
   bool _disposed = false;
@@ -54,6 +55,8 @@ class ClassificationProvider extends ChangeNotifier {
 
   bool get isLoadingHistory => _isLoadingHistory;
 
+  bool get isDeletingHistory => _isDeletingHistory;
+
   String? get historyError => _historyError;
 
   bool get hasUnsavedResult => _hasUnsavedResult;
@@ -69,7 +72,7 @@ class ClassificationProvider extends ChangeNotifier {
   void _scheduleHistoryLoad() {
     final token = MobileAuthService.accessToken;
 
-    if (token == null || token.isEmpty || _disposed) {
+    if (token == null || token.isEmpty || _disposed || _isDeletingHistory) {
       return;
     }
 
@@ -100,6 +103,9 @@ class ClassificationProvider extends ChangeNotifier {
   }
 
   Future<void> loadSavedHistory() async {
+    // Do not race a GET against a permanent deletion request.
+    if (_isDeletingHistory || _disposed) return;
+
     final token = MobileAuthService.accessToken;
 
     if (token == null || token.isEmpty) {
@@ -396,17 +402,111 @@ class ClassificationProvider extends ChangeNotifier {
     _notify();
   }
 
-  // Currently clears the visible Flutter list only.
-  // Server-side deletion requires a separate API action.
-  void clearHistory() {
-    _requestGeneration++;
+  // Permanently delete this account's saved classifications through FastAPI.
+  // Return true only after a successful, validated server response.
+  // The History screen must await this Future before showing a success message.
+  Future<bool> clearHistory() async {
+    if (_disposed || _isDeletingHistory) return false;
 
-    _records.clear();
-    _selectedRecord = null;
+    final token = MobileAuthService.accessToken;
+    if (token == null || token.isEmpty) {
+      _historyError = 'Please sign in to clear your saved history.';
+      _notify();
+      return false;
+    }
+
+    // The screen must be showing history for the account being deleted.
+    if (_sessionToken != token) {
+      _historyError = 'Please reload your saved history and try again.';
+      _notify();
+      return false;
+    }
+
+    _isDeletingHistory = true;
+    _historyError = null;
+
+    // Invalidate in-flight GET requests so they cannot restore deleted rows.
+    final generation = ++_requestGeneration;
     _isLoadingHistory = false;
-    _historyLoaded = true;
-
     _notify();
+
+    try {
+      final response = await http
+          .delete(
+            Uri.parse('$_baseUrl/history/me'),
+            headers: {
+              'Authorization': 'Bearer $token',
+              'Accept': 'application/json',
+            },
+          )
+          .timeout(_timeout);
+
+      if (response.statusCode == 401 || response.statusCode == 403) {
+        throw const FormatException(
+          'Your session has expired. Please log in again.',
+        );
+      }
+
+      if (response.statusCode == 404 || response.statusCode == 405) {
+        throw const FormatException(
+          'The History deletion endpoint is unavailable. '
+          'Check that the updated FastAPI server is running.',
+        );
+      }
+
+      if (response.statusCode != 200) {
+        throw FormatException(
+          'Unable to delete saved history '
+          '(HTTP ${response.statusCode}).',
+        );
+      }
+
+      // The endpoint returns deletion counts. Validate them to avoid
+      // treating an unrelated HTTP 200 response as successful deletion.
+      final body = jsonDecode(response.body);
+      if (body is! Map ||
+          body['deleted_records'] is! int ||
+          body['deleted_images'] is! int) {
+        throw const FormatException(
+          'FastAPI returned an unexpected deletion response.',
+        );
+      }
+
+      // A logout, account switch, or another request invalidates this result.
+      if (!_isCurrentRequest(token, generation)) return false;
+
+      _records.clear();
+      _selectedRecord = null;
+      _historyLoaded = true;
+      _historyError = null;
+
+      // Only delete images downloaded into this provider's temporary cache.
+      // Never erase arbitrary user image files referenced by imagePath.
+      await _clearImageCache();
+
+      if (!_isCurrentRequest(token, generation)) return false;
+      _notify();
+      return true;
+    } on FormatException catch (error) {
+      if (_isCurrentRequest(token, generation)) {
+        _historyError = error.message;
+        // Re-check the backend on the next History load. For example,
+        // a request may time out even if the backend finished deleting.
+        _historyLoaded = false;
+      }
+      return false;
+    } catch (_) {
+      if (_isCurrentRequest(token, generation)) {
+        _historyError =
+            'Could not confirm History deletion. '
+            'Check the connection and refresh your history.';
+        _historyLoaded = false;
+      }
+      return false;
+    } finally {
+      _isDeletingHistory = false;
+      _notify();
+    }
   }
 
   void selectRecord(ClassificationRecord? record) {

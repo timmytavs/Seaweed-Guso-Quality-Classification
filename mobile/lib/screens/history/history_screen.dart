@@ -15,10 +15,8 @@ class HistoryScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final classificationProvider =
-        context.watch<ClassificationProvider>();
-    final settingsProvider =
-        context.watch<SettingsProvider>();
+    final classificationProvider = context.watch<ClassificationProvider>();
+    final settingsProvider = context.watch<SettingsProvider>();
 
     final records = classificationProvider.records;
 
@@ -40,7 +38,6 @@ class HistoryScreen extends StatelessWidget {
                 hasRecords: records.isNotEmpty,
               ),
             ),
-
             Expanded(
               child: records.isEmpty
                   ? _buildEmptyHistory(context)
@@ -53,19 +50,15 @@ class HistoryScreen extends StatelessWidget {
                       ),
                       itemCount: records.length,
                       separatorBuilder: (_, _) =>
-                          const SizedBox(
-                            height: AppSpacing.md,
-                          ),
+                          const SizedBox(height: AppSpacing.md),
                       itemBuilder: (context, index) {
                         final record = records[index];
 
                         return _buildHistoryCard(
                           context,
                           record,
-                          showConfidence:
-                              settingsProvider.showConfidence,
-                          showImageQuality:
-                              settingsProvider.showImageQuality,
+                          showConfidence: settingsProvider.showConfidence,
+                          showImageQuality: settingsProvider.showImageQuality,
                         );
                       },
                     ),
@@ -89,12 +82,8 @@ class HistoryScreen extends StatelessWidget {
           height: 46,
           decoration: BoxDecoration(
             color: AppColors.primaryDark,
-            borderRadius: BorderRadius.circular(
-              AppRadius.medium,
-            ),
-            border: Border.all(
-              color: AppColors.primary,
-            ),
+            borderRadius: BorderRadius.circular(AppRadius.medium),
+            border: Border.all(color: AppColors.primary),
           ),
           child: const Icon(
             Icons.history_outlined,
@@ -102,50 +91,34 @@ class HistoryScreen extends StatelessWidget {
             size: 25,
           ),
         ),
-
         const SizedBox(width: AppSpacing.md),
-
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
                 'History',
-                style: Theme.of(context)
-                    .textTheme
-                    .titleLarge
-                    ?.copyWith(
-                      color: AppColors.textPrimary,
-                      fontWeight: FontWeight.w700,
-                    ),
+                style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                  color: AppColors.textPrimary,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
-
               const SizedBox(height: 4),
-
               Text(
                 recordCount == 0
                     ? 'Your saved classifications will appear here.'
                     : '$recordCount saved classification${recordCount == 1 ? '' : 's'}',
-                style: Theme.of(context)
-                    .textTheme
-                    .bodyMedium
-                    ?.copyWith(
-                      color: AppColors.textSecondary,
-                      height: 1.4,
-                    ),
+                style: Theme.of(context).textTheme.bodyMedium
+                    ?.copyWith(color: AppColors.textSecondary, height: 1.4),
               ),
             ],
           ),
         ),
-
         if (hasRecords)
           PopupMenuButton<String>(
             color: AppColors.surface,
             tooltip: 'History options',
-            icon: const Icon(
-              Icons.more_vert,
-              color: AppColors.textSecondary,
-            ),
+            icon: const Icon(Icons.more_vert, color: AppColors.textSecondary),
             onSelected: (value) {
               if (value == 'clear') {
                 _showClearHistoryDialog(context);
@@ -164,9 +137,7 @@ class HistoryScreen extends StatelessWidget {
                     SizedBox(width: AppSpacing.sm),
                     Text(
                       'Clear History',
-                      style: TextStyle(
-                        color: AppColors.error,
-                      ),
+                      style: TextStyle(color: AppColors.error),
                     ),
                   ],
                 ),
@@ -186,19 +157,13 @@ class HistoryScreen extends StatelessWidget {
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        borderRadius: BorderRadius.circular(
-          AppRadius.large,
-        ),
+        borderRadius: BorderRadius.circular(AppRadius.large),
         onTap: () {
-          context
-              .read<ClassificationProvider>()
-              .selectRecord(record);
+          context.read<ClassificationProvider>().selectRecord(record);
 
           Navigator.of(context).push(
             MaterialPageRoute(
-              builder: (_) => HistoryDetailScreen(          // --------- This Line
-                record: record,
-              ),
+              builder: (_) => HistoryDetailScreen(record: record),
             ),
           );
         },
@@ -207,124 +172,65 @@ class HistoryScreen extends StatelessWidget {
           padding: const EdgeInsets.all(AppSpacing.md),
           decoration: BoxDecoration(
             color: AppColors.surface,
-            borderRadius: BorderRadius.circular(
-              AppRadius.large,
-            ),
-            border: Border.all(
-              color: AppColors.borderLight,
-            ),
+            borderRadius: BorderRadius.circular(AppRadius.large),
+            border: Border.all(color: AppColors.borderLight),
           ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               _buildThumbnail(record),
-
               const SizedBox(width: AppSpacing.md),
-
               Expanded(
                 child: Column(
-                  crossAxisAlignment:
-                      CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
-                      crossAxisAlignment:
-                          CrossAxisAlignment.start,
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Expanded(
                           child: Text(
                             record.species,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleSmall
+                            style: Theme.of(context).textTheme.titleSmall
                                 ?.copyWith(
-                                  color:
-                                      AppColors.textPrimary,
-                                  fontWeight:
-                                      FontWeight.w700,
+                                  color: AppColors.textPrimary,
+                                  fontWeight: FontWeight.w700,
                                 ),
                           ),
                         ),
-
-                        const SizedBox(
-                          width: AppSpacing.sm,
-                        ),
-
+                        const SizedBox(width: AppSpacing.sm),
                         const Icon(
                           Icons.chevron_right,
-                          color:
-                              AppColors.textSecondary,
+                          color: AppColors.textSecondary,
                           size: 22,
                         ),
                       ],
                     ),
-
-                    const SizedBox(
-                      height: AppSpacing.sm,
-                    ),
-
-                    _buildSavedDate(
-                      context,
-                      record.createdAt,
-                    ),
-
+                    const SizedBox(height: AppSpacing.sm),
+                    _buildSavedDate(context, record.createdAt),
                     if (showConfidence) ...[
-                      const SizedBox(
-                        height: AppSpacing.sm,
-                      ),
+                      const SizedBox(height: AppSpacing.sm),
                       _buildInfoChip(
                         context,
-                        icon:
-                            Icons.analytics_outlined,
-                        label:
-                            record.formattedConfidence,
+                        icon: Icons.analytics_outlined,
+                        label: record.formattedConfidence,
                       ),
                     ],
-
-                    if (showImageQuality &&
-                        record.result
-                            .hasImageQuality) ...[
-                      const SizedBox(
-                        height: AppSpacing.sm,
-                      ),
+                    if (showImageQuality && record.result.hasImageQuality) ...[
+                      const SizedBox(height: AppSpacing.sm),
                       _buildInfoChip(
                         context,
                         icon: Icons.image_outlined,
-                        label:
-                            record.result.imageQuality!,
+                        label: record.result.imageQuality!,
                       ),
                     ],
-
-                    if (record.result.hasQualityGrade ||
-                        record.result.hasFreshness) ...[
-                      const SizedBox(
-                        height: AppSpacing.sm,
-                      ),
-                      Wrap(
-                        spacing: AppSpacing.sm,
-                        runSpacing: AppSpacing.sm,
-                        children: [
-                          if (record.result
-                              .hasQualityGrade)
-                            _buildInfoChip(
-                              context,
-                              icon: Icons
-                                  .workspace_premium_outlined,
-                              label: record.result
-                                  .qualityGrade!,
-                            ),
-
-                          if (record.result
-                              .hasFreshness)
-                            _buildInfoChip(
-                              context,
-                              icon:
-                                  Icons.eco_outlined,
-                              label: record
-                                  .result.freshness!,
-                            ),
-                        ],
+                    if (record.result.hasQualityGrade) ...[
+                      const SizedBox(height: AppSpacing.sm),
+                      _buildInfoChip(
+                        context,
+                        icon: Icons.workspace_premium_outlined,
+                        label: record.result.qualityGrade!,
                       ),
                     ],
                   ],
@@ -337,24 +243,16 @@ class HistoryScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildThumbnail(
-    ClassificationRecord record,
-  ) {
+  Widget _buildThumbnail(ClassificationRecord record) {
     return ClipRRect(
-      borderRadius: BorderRadius.circular(
-        AppRadius.medium,
-      ),
+      borderRadius: BorderRadius.circular(AppRadius.medium),
       child: SizedBox(
         width: 88,
         height: 88,
         child: Image.file(
           File(record.imagePath),
           fit: BoxFit.cover,
-          errorBuilder: (
-            context,
-            error,
-            stackTrace,
-          ) {
+          errorBuilder: (context, error, stackTrace) {
             return Container(
               color: AppColors.surfaceDark,
               child: const Center(
@@ -371,10 +269,7 @@ class HistoryScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildSavedDate(
-    BuildContext context,
-    DateTime date,
-  ) {
+  Widget _buildSavedDate(BuildContext context, DateTime date) {
     return Row(
       children: [
         const Icon(
@@ -386,12 +281,8 @@ class HistoryScreen extends StatelessWidget {
         Expanded(
           child: Text(
             _formatDate(date),
-            style: Theme.of(context)
-                .textTheme
-                .bodySmall
-                ?.copyWith(
-                  color: AppColors.textMuted,
-                ),
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: AppColors.textMuted),
           ),
         ),
       ],
@@ -410,33 +301,22 @@ class HistoryScreen extends StatelessWidget {
       ),
       decoration: BoxDecoration(
         color: AppColors.surfaceDark,
-        borderRadius: BorderRadius.circular(
-          AppRadius.large,
-        ),
-        border: Border.all(
-          color: AppColors.borderLight,
-        ),
+        borderRadius: BorderRadius.circular(AppRadius.large),
+        border: Border.all(color: AppColors.borderLight),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            icon,
-            size: 14,
-            color: AppColors.primary,
-          ),
+          Icon(icon, size: 14, color: AppColors.primary),
           const SizedBox(width: 5),
           Flexible(
             child: Text(
               label,
               overflow: TextOverflow.ellipsis,
-              style: Theme.of(context)
-                  .textTheme
-                  .bodySmall
-                  ?.copyWith(
-                    color: AppColors.textSecondary,
-                    fontWeight: FontWeight.w500,
-                  ),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: AppColors.textSecondary,
+                fontWeight: FontWeight.w500,
+              ),
             ),
           ),
         ],
@@ -444,14 +324,10 @@ class HistoryScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildEmptyHistory(
-    BuildContext context,
-  ) {
+  Widget _buildEmptyHistory(BuildContext context) {
     return Center(
       child: Padding(
-        padding: const EdgeInsets.all(
-          AppSpacing.lg,
-        ),
+        padding: const EdgeInsets.all(AppSpacing.lg),
         child: EmptyState(
           icon: Icons.history_outlined,
           title: 'No saved classifications',
@@ -462,70 +338,117 @@ class HistoryScreen extends StatelessWidget {
     );
   }
 
-  Future<void> _showClearHistoryDialog(
-    BuildContext context,
-  ) async {
-    final shouldClear =
-        await showDialog<bool>(
+  Future<void> _showClearHistoryDialog(BuildContext context) async {
+    final provider = context.read<ClassificationProvider>();
+
+    if (provider.isDeletingHistory) {
+      return;
+    }
+
+    final didClear = await showDialog<bool>(
       context: context,
+      barrierDismissible: false,
       builder: (dialogContext) {
-        return AlertDialog(
-          backgroundColor: AppColors.surface,
-          title: const Text(
-            'Clear history?',
-            style: TextStyle(
-              color: AppColors.textPrimary,
-            ),
-          ),
-          content: const Text(
-            'All saved classification records will be removed from the current history.',
-            style: TextStyle(
-              color: AppColors.textSecondary,
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () {
-                Navigator.of(
-                  dialogContext,
-                ).pop(false);
-              },
-              child: const Text('Cancel'),
-            ),
-            TextButton(
-              onPressed: () {
-                Navigator.of(
-                  dialogContext,
-                ).pop(true);
-              },
-              child: const Text(
-                'Clear',
-                style: TextStyle(
-                  color: AppColors.error,
+        bool isWorking = false;
+        String? errorMessage;
+
+        return StatefulBuilder(
+          builder: (dialogContext, setDialogState) {
+            return PopScope(
+              canPop: !isWorking,
+              child: AlertDialog(
+                backgroundColor: AppColors.surface,
+                title: const Text(
+                  'Clear history?',
+                  style: TextStyle(color: AppColors.textPrimary),
                 ),
+                content: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'This permanently deletes all saved classifications '
+                      'and their images from your account. '
+                      'This action cannot be undone.',
+                      style: TextStyle(color: AppColors.textSecondary),
+                    ),
+                    if (isWorking) ...[
+                      const SizedBox(height: AppSpacing.md),
+                      const Row(
+                        children: [
+                          SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                          SizedBox(width: AppSpacing.sm),
+                          Expanded(
+                            child: Text(
+                              'Deleting saved classifications...',
+                              style: TextStyle(color: AppColors.textSecondary),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                    if (errorMessage != null) ...[
+                      const SizedBox(height: AppSpacing.md),
+                      Text(
+                        errorMessage!,
+                        style: const TextStyle(color: AppColors.error),
+                      ),
+                    ],
+                  ],
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: isWorking
+                        ? null
+                        : () => Navigator.of(dialogContext).pop(false),
+                    child: const Text('Cancel'),
+                  ),
+                  TextButton(
+                    onPressed: isWorking
+                        ? null
+                        : () async {
+                            setDialogState(() {
+                              isWorking = true;
+                              errorMessage = null;
+                            });
+
+                            final succeeded = await provider.clearHistory();
+
+                            if (!dialogContext.mounted) return;
+
+                            if (succeeded) {
+                              Navigator.of(dialogContext).pop(true);
+                              return;
+                            }
+
+                            setDialogState(() {
+                              isWorking = false;
+                              errorMessage =
+                                  provider.historyError ??
+                                  'Could not clear History. Please try again.';
+                            });
+                          },
+                    child: const Text(
+                      'Delete All',
+                      style: TextStyle(color: AppColors.error),
+                    ),
+                  ),
+                ],
               ),
-            ),
-          ],
+            );
+          },
         );
       },
     );
 
-    if (shouldClear != true ||
-        !context.mounted) {
-      return;
-    }
+    if (!context.mounted || didClear != true) return;
 
-    context
-        .read<ClassificationProvider>()
-        .clearHistory();
-
-    ScaffoldMessenger.of(context)
-        .showSnackBar(
-      const SnackBar(
-        content: Text(
-          'Classification history cleared.',
-        ),
-      ),
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Saved classification history deleted.')),
     );
   }
 
@@ -533,14 +456,12 @@ class HistoryScreen extends StatelessWidget {
     final hour = date.hour == 0
         ? 12
         : date.hour > 12
-            ? date.hour - 12
-            : date.hour;
+        ? date.hour - 12
+        : date.hour;
 
-    final minute =
-        date.minute.toString().padLeft(2, '0');
+    final minute = date.minute.toString().padLeft(2, '0');
 
-    final period =
-        date.hour >= 12 ? 'PM' : 'AM';
+    final period = date.hour >= 12 ? 'PM' : 'AM';
 
     return '${_monthName(date.month)} '
         '${date.day}, ${date.year} • '
