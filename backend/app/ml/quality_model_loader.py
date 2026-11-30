@@ -1,18 +1,14 @@
 
-"""Load the active gUSo MobileNetV3 Large quality classification model.
+"""Load the final gUSo MobileNetV3 Large quality classification model.
 
-Available checkpoints:
-    current -> quality_mobilenetv3_best.pth
-    updated -> quality_mobilenetv3_updated.pth
-    final   -> quality_mobilenetv3_final.pth
+The quality-only pipeline uses quality_mobilenetv3_final.pth to predict
+Fresh, Poor, or Regular. Older quality checkpoints and the old species
+checkpoint are not selected by this loader.
 
-The default remains 'current' for compatibility.
+GUSO_QUALITY_MODEL_VARIANT may be omitted (defaults to final) or set to
+final. Any other value raises an error instead of selecting an older model.
 
-The classification service currently requires 'updated'.
-Do not activate 'final' for the complete API pipeline until
-the classification service is updated in the next step.
-
-Restart FastAPI after changing the model variant.
+Restart FastAPI after changing backend environment settings.
 """
 
 import logging
@@ -45,14 +41,12 @@ QUALITY_CLASSES = (
 )
 
 MODEL_FILENAMES = {
-    "current": "quality_mobilenetv3_best.pth",
-    "updated": "quality_mobilenetv3_updated.pth",
     "final": "quality_mobilenetv3_final.pth",
 }
 
 QUALITY_MODEL_VARIANT = os.getenv(
     "GUSO_QUALITY_MODEL_VARIANT",
-    "current",
+    "final",
 ).strip().lower()
 
 
@@ -61,15 +55,13 @@ QUALITY_MODEL_VARIANT = os.getenv(
 # -----------------------------------------------------
 
 def _resolve_model_path() -> Path:
-    filename = MODEL_FILENAMES.get(QUALITY_MODEL_VARIANT)
-
-    if filename is None:
+    if QUALITY_MODEL_VARIANT != "final":
         raise ValueError(
-            "Invalid GUSO_QUALITY_MODEL_VARIANT. "
-            "Allowed values: current, updated, final."
+            "gUSo quality classification uses only the final checkpoint. "
+            "Set GUSO_QUALITY_MODEL_VARIANT=final in backend/.env."
         )
 
-    return WEIGHTS_DIR / filename
+    return WEIGHTS_DIR / MODEL_FILENAMES["final"]
 
 
 # Preserve this constant for existing backend imports.
