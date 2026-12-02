@@ -3,8 +3,9 @@
 
 Pipeline:
     1. CLIP screens images for broad seaweed-like content.
-    2. MobileNetV3 Large predicts Fresh / Regular / Poor.
-    3. FastAPI stores the classification and original image in PostgreSQL.
+    2. A second CLIP check verifies seaweed is the main image subject.
+    3. MobileNetV3 Large predicts Fresh / Regular / Poor.
+    4. FastAPI stores the classification and original image in PostgreSQL.
 
 Supported quality model variants:
     updated - Previously integrated quality checkpoint.
@@ -44,6 +45,64 @@ CHECKER_MODEL_NAME = "openai/clip-vit-base-patch32"
 
 # Preserve the existing preliminary eligibility threshold.
 REQUIRED_SCORE_GAP = 3.0
+
+# The original broad screening threshold remains unchanged.
+# A SECOND, independent score gap checks whether the image actually focuses
+# on seaweed. This preliminary value must be calibrated on real photos.
+SUBJECT_SCORE_GAP = 1.0
+
+# The second check is intentionally specific to a SEAWEED SAMPLE being
+# the main subject. It does not establish species identity.
+SUBJECT_PROMPTS = (
+    (
+        "seaweed_subject",
+        "A close-up photograph of a pile of harvested seaweed as the main subject.",
+    ),
+    (
+        "seaweed_subject",
+        "A close-up photograph of branching red, brown, or green seaweed covering the image.",
+    ),
+    (
+        "seaweed_subject",
+        "A detailed photograph of freshly harvested guso seaweed lying on a plain surface.",
+    ),
+    (
+        "seaweed_subject",
+        "A close-up inspection photograph of marine algae with branching wet fronds.",
+    ),
+    (
+        "seaweed_subject",
+        "A photograph focused on a seaweed sample with little surrounding scenery.",
+    ),
+    (
+        "other_subject",
+        "A photograph of a person outdoors with grass and a road in the background.",
+    ),
+    (
+        "other_subject",
+        "A photograph of a person holding a bag or other objects outdoors.",
+    ),
+    (
+        "other_subject",
+        "A photograph of plastic bags, rubbish, and assorted materials on the ground.",
+    ),
+    (
+        "other_subject",
+        "A photograph of a person crouching on a grassy field.",
+    ),
+    (
+        "other_subject",
+        "A photograph of ordinary land plants, branches, and grass outdoors.",
+    ),
+    (
+        "other_subject",
+        "A photograph showing food, packaging, or miscellaneous objects rather than seaweed.",
+    ),
+    (
+        "other_subject",
+        "An outdoor photograph of people and scenery rather than a close-up biological specimen.",
+    ),
+)
 
 # The existing CLIP descriptions are preserved.
 PROMPTS = (
@@ -209,6 +268,106 @@ def _decide_eligibility(
     return "uncertain", gap
 
 
+def _subject_scores(logits: list[float]) -> dict[str, float]:
+    """Compute balanced, log-mean-exp CLIP scores for the subject check."""
+
+    if len(logits) != len(SUBJECT_PROMPTS):
+        raise ValueError("CLIP result does not match subject prompts.")
+
+    grouped: dict[str, list[float]] = defaultdict(list)
+    for (family, _), score in zip(SUBJECT_PROMPTS, logits):
+        grouped[family].append(float(score))
+
+    scores = {}
+    for family, values in grouped.items():
+        largest = max(values)
+        scores[family] = (
+            largest
+            + math.log(sum(math.exp(v - largest) for v in values))
+            - math.log(len(values))
+        )
+    return scores
+
+
+def _check_seaweed_is_main_subject(
+    rgb_image: Image.Image,
+    processor,
+    model,
+) -> dict:
+    """Conservatively check the full image and center crop with CLIP.
+
+    A positive result is only a heuristic for seaweed as the main subject.
+    It is NOT evidence that the species is Kappaphycus.
+    """
+
+    width, height = rgb_image.size
+    if width <= 0 or height <= 0:
+        raise ValueError("Image dimensions are invalid.")
+
+    # The center crop discourages acceptance based on small image details.
+    # Users should take a clear, centered close-up photo of the seaweed.
+    center_crop = rgb_image.crop((
+        int(width * 0.15),
+        int(height * 0.15),
+        max(int(width * 0.85), int(width * 0.15) + 1),
+        max(int(height * 0.85), int(height * 0.15) + 1),
+    ))
+
+    inputs = processor(
+        text=[description for _, description in SUBJECT_PROMPTS],
+        images=[rgb_image, center_crop],
+        return_tensors="pt",
+        padding=True,
+    )
+
+    with torch.inference_mode():
+        all_logits = model(**inputs).logits_per_image.cpu().tolist()
+
+    margins = []
+    for view_name, logits in zip(("full", "center"), all_logits):
+        scores = _subject_scores(logits)
+        margin = scores["seaweed_subject"] - scores["other_subject"]
+        margins.append(margin)
+        logger.warning(
+            "gUSo CLIP SUBJECT: view=%s | seaweed=%.6f | "
+            "other=%.6f | gap=%.6f | required=%.2f",
+            view_name,
+            scores["seaweed_subject"],
+            scores["other_subject"],
+            margin,
+            SUBJECT_SCORE_GAP,
+        )
+
+        # Also record the strongest matching prompt in each family.
+        best: dict[str, tuple[float, str]] = {}
+        for (family, description), value in zip(SUBJECT_PROMPTS, logits):
+            if family not in best or value > best[family][0]:
+                best[family] = (float(value), description)
+        for family in ("seaweed_subject", "other_subject"):
+            score, description = best[family]
+            logger.warning(
+                "gUSo CLIP SUBJECT TOP: view=%s | family=%s | "
+                "score=%.6f | text=%s",
+                view_name,
+                family,
+                score,
+                description,
+            )
+
+    if len(margins) != 2:
+        raise ValueError("CLIP subject checker returned an unexpected batch.")
+
+    return {
+        "status": (
+            "eligible"
+            if all(margin >= SUBJECT_SCORE_GAP for margin in margins)
+            else "uncertain"
+        ),
+        "full_gap": margins[0],
+        "center_gap": margins[1],
+    }
+
+
 def check_image_eligibility(image: Image.Image) -> dict:
     """Screen for seaweed-like content without claiming species identity."""
 
@@ -237,6 +396,52 @@ def check_image_eligibility(image: Image.Image) -> dict:
     scores = _family_scores(logits)
 
     status, margin = _decide_eligibility(scores)
+
+    # Diagnostic logging only: leave the existing CLIP decision unchanged.
+    # These are raw similarity-derived group scores, not percentages.
+    logger.warning(
+        "gUSo CLIP SCREEN: status=%s | gap=%.6f | threshold=%.2f | "
+        "kappaphycus=%.6f | other_seaweed=%.6f | not_seaweed=%.6f",
+        status,
+        margin,
+        REQUIRED_SCORE_GAP,
+        scores["kappaphycus"],
+        scores["other_seaweed"],
+        scores["not_seaweed"],
+    )
+
+    # Find the highest-scoring individual prompt within each family.
+    # This helps explain why an unrelated photo may pass the screening.
+    best_prompts: dict[str, tuple[float, str]] = {}
+
+    for (family, description), logit in zip(PROMPTS, logits):
+        score = float(logit)
+        if family not in best_prompts or score > best_prompts[family][0]:
+            best_prompts[family] = (score, description)
+
+    for family in ("kappaphycus", "other_seaweed", "not_seaweed"):
+        best_score, best_description = best_prompts[family]
+        logger.warning(
+            "gUSo CLIP BEST PROMPT: group=%s | score=%.6f | text=%s",
+            family,
+            best_score,
+            best_description,
+        )
+
+    # Broad CLIP similarity alone accepted an unrelated person photo in
+    # testing. Require a separate, tighter SEAWEED-AS-MAIN-SUBJECT check.
+    if status == "eligible":
+        subject = _check_seaweed_is_main_subject(rgb_image, processor, model)
+        logger.warning(
+            "gUSo CLIP FINAL: broad=%s | subject=%s | "
+            "full_gap=%.6f | center_gap=%.6f",
+            status,
+            subject["status"],
+            subject["full_gap"],
+            subject["center_gap"],
+        )
+        if subject["status"] != "eligible":
+            status = "uncertain"
 
     return {
         "status": status,

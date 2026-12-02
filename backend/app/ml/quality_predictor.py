@@ -89,10 +89,9 @@ def predict_quality(image_bytes: bytes) -> dict:
 
     quality_grade = QUALITY_CLASSES[index].capitalize()
 
-    quality_confidence = round(
-        float(confidence.item()),
-        4
-    )
+    # Preserve the original Softmax score instead of rounding it early.
+    # Display formatting and database precision are handled downstream.
+    quality_confidence = float(confidence.item())
 
     return {
         "quality_grade": quality_grade,
