@@ -4,8 +4,11 @@
 Pipeline:
     1. CLIP screens images for broad seaweed-like content.
     2. A second CLIP check verifies seaweed is the main image subject.
-    3. MobileNetV3 Large predicts Fresh / Regular / Poor.
-    4. FastAPI stores the classification and original image in PostgreSQL.
+    3. A third CLIP check compares target Guso against Lato,
+       plus a safeguard for other seaweed descriptions
+       (experimental heuristic; NOT species verification).
+    4. MobileNetV3 Large predicts Fresh / Regular / Poor.
+    5. FastAPI stores the classification and original image in PostgreSQL.
 
 Supported quality model variants:
     updated - Previously integrated quality checkpoint.
@@ -39,20 +42,31 @@ from app.database.repository import (
 
 logger = logging.getLogger(__name__)
 
+# DEVELOPMENT-ONLY visibility: show screening scores in the mobile app's
+# rejection message. Set False before releasing the application publicly.
+CLIP_DEBUG_APP_MESSAGE = False
+CLIP_DEBUG_BUILD = "guso-quality-variation-prompts-v2"
+
 TARGET_SPECIES = "KAPPAPHYCUS"
 QUALITY_MODEL_NAME = "mobilenet_v3_large_quality"
 CHECKER_MODEL_NAME = "openai/clip-vit-base-patch32"
-
+    
 # Preserve the existing preliminary eligibility threshold.
 REQUIRED_SCORE_GAP = 3.0
 
-# The original broad screening threshold remains unchanged.
-# A SECOND, independent score gap checks whether the image actually focuses
-# on seaweed. This preliminary value must be calibrated on real photos.
+# Stage 2: the photo should clearly focus on seaweed. Requiring BOTH views
+# to be above 1.0 rejected a sample where the center was a strong match
+# (3.199) but the full photograph still had a slight positive gap (0.179).
+# Keep a positive full-image requirement; allow an especially clear center
+# view to rescue a borderline full-image result. These are provisional.
 SUBJECT_SCORE_GAP = 1.0
+SUBJECT_STRONG_CENTER_GAP = 2.5
+SUBJECT_MIN_VIEW_GAP = 0.0
 
 # The second check is intentionally specific to a SEAWEED SAMPLE being
 # the main subject. It does not establish species identity.
+# Prompts include degraded/aged samples: rejecting poor-quality guso before
+# the quality classifier runs would bias the app toward fresh samples.
 SUBJECT_PROMPTS = (
     (
         "seaweed_subject",
@@ -64,7 +78,7 @@ SUBJECT_PROMPTS = (
     ),
     (
         "seaweed_subject",
-        "A detailed photograph of freshly harvested guso seaweed lying on a plain surface.",
+        "A photograph of wet seaweed on a plate or plain surface, including aged or yellowing branching pieces.",
     ),
     (
         "seaweed_subject",
@@ -72,7 +86,7 @@ SUBJECT_PROMPTS = (
     ),
     (
         "seaweed_subject",
-        "A photograph focused on a seaweed sample with little surrounding scenery.",
+        "A close-up photograph of a tangled seaweed sample with wilted, discolored, or broken fronds.",
     ),
     (
         "other_subject",
@@ -96,7 +110,7 @@ SUBJECT_PROMPTS = (
     ),
     (
         "other_subject",
-        "A photograph showing food, packaging, or miscellaneous objects rather than seaweed.",
+        "A photograph of a prepared meal, plastic packaging, or other objects with no visible seaweed.",
     ),
     (
         "other_subject",
@@ -104,11 +118,110 @@ SUBJECT_PROMPTS = (
     ),
 )
 
+# Third-stage experimental guard: CLIP comparisons are not a validated
+# Kappaphycus species classifier. Calibrate this margin using labeled Guso
+# images alongside Lato/Caulerpa and other seaweeds before relying on it.
+# Strict 'both views must favor Guso' logic rejected target-labeled photos
+# where the center crop was slightly more Caulerpa-like. The revised
+# heuristic uses stronger full-photo evidence + a tolerable center-crop
+# disagreement. It still FAILS CLOSED on clearly Lato-like images.
+# This is NOT proof of species. Must be validated on many labeled examples.
+TARGET_GUSO_MIN_FULL_GAP = 0.25
+TARGET_GUSO_MIN_CENTER_GAP = -0.75
+TARGET_GUSO_FULL_WEIGHT = 0.75
+TARGET_GUSO_COMBINED_GAP = 0.10
+
+# A comparison with generic unrelated seaweed text can be noisy; a modest
+# competitor advantage is tolerated, but large gaps still reject the image.
+OTHER_SEAWEED_MAX_ADVANTAGE = 2.0
+
+# Distinctive specimen-level prompts help CLIP compare branching Guso with
+# bead-like Lato. This check also includes other seaweeds as hard negatives.
+# The target prompts intentionally include fresh, regular and poor-looking
+# specimens. This is not a species verifier and the thresholds still need
+# validation against confirmed examples across all three quality grades.
+# Avoid describing color alone: genuine Kappaphycus can be green, brown,
+# yellowish or reddish, and color is not reliable evidence of species.
+TARGET_SPECIES_PROMPTS = (
+    (
+        "target_guso",
+        "A close-up photograph of Kappaphycus alvarezii guso seaweed, "
+        "showing branching tubular fronds that may be thick or thin.",
+    ),
+    (
+        "target_guso",
+        "Harvested Eucheuma cottonii or Kappaphycus seaweed on a plate, with "
+        "irregular branching stems, not spherical sea-grape beads.",
+    ),
+    (
+        "target_guso",
+        "A photo of an aging or poor-quality Kappaphycus guso sample, with "
+        "yellowing, limp, tangled, or damaged branching stems.",
+    ),
+    (
+        "target_guso",
+        "Fresh or regular-quality Kappaphycus alvarezii seaweed with "
+        "green, brown, or reddish branching stems on a plain surface.",
+    ),
+    (
+        "target_guso",
+        "A specimen of green, yellowish, brown, or red Kappaphycus guso seaweed "
+        "with irregular branched strands and varying thickness.",
+    ),
+    (
+        "lato_caulerpa",
+        "A close-up photograph of Lato or Caulerpa lentillifera "
+        "sea grapes, with many tiny spherical green beads on stems.",
+    ),
+    (
+        "lato_caulerpa",
+        "A dense bunch of bright green sea grapes seaweed "
+        "covered with small round grape-like balls.",
+    ),
+    (
+        "lato_caulerpa",
+        "A photograph of Caulerpa racemosa seaweed with "
+        "rounded bead-shaped ramuli clustered on thin branches.",
+    ),
+    (
+        "lato_caulerpa",
+        "Filipino lato seaweed with tightly packed green "
+        "grape-shaped spheres and delicate thin stalks.",
+    ),
+    (
+        "lato_caulerpa",
+        "Fresh sea grapes Caulerpa seaweed with round green "
+        "beads, looking like a cluster of miniature grapes.",
+    ),
+    (
+        "other_seaweed_types",
+        "A flat sheet of Ulva sea lettuce green seaweed.",
+    ),
+    (
+        "other_seaweed_types",
+        "A specimen of Sargassum seaweed with leaf-like blades "
+        "and round air bladders.",
+    ),
+    (
+        "other_seaweed_types",
+        "A photograph of delicate Gracilaria seaweed with "
+        "thin wiry branching fronds.",
+    ),
+    (
+        "other_seaweed_types",
+        "A photograph of feather-shaped Caulerpa seaweed.",
+    ),
+    (
+        "other_seaweed_types",
+        "A fan-shaped Padina brown seaweed specimen.",
+    ),
+)
+
 # The existing CLIP descriptions are preserved.
 PROMPTS = (
     (
         "kappaphycus",
-        "A close-up photograph of Kappaphycus guso seaweed.",
+        "A close-up photograph of green, yellow, brown, or red branching Kappaphycus guso seaweed.",
     ),
     (
         "kappaphycus",
@@ -116,15 +229,15 @@ PROMPTS = (
     ),
     (
         "kappaphycus",
-        "Wet and tangled branching guso seaweed on a plate.",
+        "Wet, tangled Kappaphycus guso seaweed on a plate, fresh or deteriorating.",
     ),
     (
         "kappaphycus",
-        "A pile of fresh green Kappaphycus alvarezii seaweed.",
+        "A pile of green or yellowing Kappaphycus alvarezii seaweed with branching strands.",
     ),
     (
         "kappaphycus",
-        "A close-up photo of brown or red branching Kappaphycus seaweed.",
+        "A close-up photo of poor or healthy Kappaphycus guso with branching, limp, or discolored fronds.",
     ),
     (
         "other_seaweed",
@@ -289,12 +402,54 @@ def _subject_scores(logits: list[float]) -> dict[str, float]:
     return scores
 
 
+def _passes_subject_guard(full_gap: float, center_gap: float) -> bool:
+    """Require broad positive evidence plus at least one strong view.
+
+    The center crop can rescue an otherwise borderline *positive* full
+    view; an image scoring below zero in either view stays uncertain.
+    """
+    both_positive = (
+        full_gap >= SUBJECT_MIN_VIEW_GAP
+        and center_gap >= SUBJECT_MIN_VIEW_GAP
+    )
+    one_strong = (
+        full_gap >= SUBJECT_SCORE_GAP
+        or center_gap >= SUBJECT_STRONG_CENTER_GAP
+    )
+    return both_positive and one_strong
+
+
+def _passes_guso_guard(
+    full_lato_gap: float,
+    center_lato_gap: float,
+    full_other_gap: float,
+    center_other_gap: float,
+) -> bool:
+    """Conservative, unvalidated CLIP heuristic; NOT species verification.
+
+    'Other' text is a supporting negative check; strong Guso vs Lato
+    evidence must still come from the full image. A strongly Lato-like
+    center crop fails even when the full photograph looks like Guso.
+    """
+    combined_lato_gap = (
+        TARGET_GUSO_FULL_WEIGHT * full_lato_gap
+        + (1.0 - TARGET_GUSO_FULL_WEIGHT) * center_lato_gap
+    )
+    return (
+        full_lato_gap >= TARGET_GUSO_MIN_FULL_GAP
+        and center_lato_gap >= TARGET_GUSO_MIN_CENTER_GAP
+        and combined_lato_gap >= TARGET_GUSO_COMBINED_GAP
+        and full_other_gap >= -OTHER_SEAWEED_MAX_ADVANTAGE
+        and center_other_gap >= -OTHER_SEAWEED_MAX_ADVANTAGE
+    )
+
+
 def _check_seaweed_is_main_subject(
     rgb_image: Image.Image,
     processor,
     model,
 ) -> dict:
-    """Conservatively check the full image and center crop with CLIP.
+    """Check full image and center crop with fail-closed CLIP margins.
 
     A positive result is only a heuristic for seaweed as the main subject.
     It is NOT evidence that the species is Kappaphycus.
@@ -360,11 +515,127 @@ def _check_seaweed_is_main_subject(
     return {
         "status": (
             "eligible"
-            if all(margin >= SUBJECT_SCORE_GAP for margin in margins)
+            if _passes_subject_guard(margins[0], margins[1])
             else "uncertain"
         ),
         "full_gap": margins[0],
         "center_gap": margins[1],
+    }
+
+
+def _target_species_scores(logits: list[float]) -> dict[str, float]:
+    """Aggregate target-vs-other seaweed CLIP scores by prompt family."""
+
+    if len(logits) != len(TARGET_SPECIES_PROMPTS):
+        raise ValueError("CLIP result does not match target species prompts.")
+
+    grouped: dict[str, list[float]] = defaultdict(list)
+    for (family, _), score in zip(TARGET_SPECIES_PROMPTS, logits):
+        grouped[family].append(float(score))
+
+    scores: dict[str, float] = {}
+    for family, values in grouped.items():
+        largest = max(values)
+        scores[family] = (
+            largest
+            + math.log(sum(math.exp(v - largest) for v in values))
+            - math.log(len(values))
+        )
+    return scores
+
+
+def _check_target_guso_appearance(
+    rgb_image: Image.Image,
+    processor,
+    model,
+) -> dict:
+    """Experimental guard: compare target Guso-like appearance in two views.
+
+    Passing does NOT verify species; CLIP may confuse related seaweed types.
+    Images not sufficiently supported are treated as uncertain and must not
+    proceed to quality classification.
+    """
+
+    width, height = rgb_image.size
+    if width <= 0 or height <= 0:
+        raise ValueError("Image dimensions are invalid.")
+
+    center_crop = rgb_image.crop((
+        int(width * 0.15),
+        int(height * 0.15),
+        max(int(width * 0.85), int(width * 0.15) + 1),
+        max(int(height * 0.85), int(height * 0.15) + 1),
+    ))
+
+    inputs = processor(
+        text=[description for _, description in TARGET_SPECIES_PROMPTS],
+        images=[rgb_image, center_crop],
+        return_tensors="pt",
+        padding=True,
+    )
+
+    with torch.inference_mode():
+        image_logits = model(**inputs).logits_per_image.cpu().tolist()
+
+    lato_gaps: list[float] = []
+    other_gaps: list[float] = []
+    for view_name, logits in zip(("full", "center"), image_logits):
+        scores = _target_species_scores(logits)
+
+        # Lato is the known high-priority confounder for this application.
+        # Previous max() let the generic 'other_seaweed_types' group reject
+        # the presumed genuine Guso photo even when Guso outranked Lato.
+        lato_gap = scores["target_guso"] - scores["lato_caulerpa"]
+        other_gap = scores["target_guso"] - scores["other_seaweed_types"]
+        lato_gaps.append(lato_gap)
+        other_gaps.append(other_gap)
+
+        logger.warning(
+            "gUSo CLIP GUSO GUARD: view=%s | target_guso=%.6f | "
+            "lato_caulerpa=%.6f | other_seaweed=%.6f | "
+            "lato_gap=%.6f | min_full=%.2f | "
+            "other_gap=%.6f | other_tolerance=%.2f",
+            view_name,
+            scores["target_guso"],
+            scores["lato_caulerpa"],
+            scores["other_seaweed_types"],
+            lato_gap,
+            TARGET_GUSO_MIN_FULL_GAP,
+            other_gap,
+            OTHER_SEAWEED_MAX_ADVANTAGE,
+        )
+
+        best: dict[str, tuple[float, str]] = {}
+        for (family, description), value in zip(TARGET_SPECIES_PROMPTS, logits):
+            value = float(value)
+            if family not in best or value > best[family][0]:
+                best[family] = (value, description)
+        for family in ("target_guso", "lato_caulerpa", "other_seaweed_types"):
+            score, description = best[family]
+            logger.warning(
+                "gUSo CLIP GUSO PROMPT: view=%s | group=%s | "
+                "score=%.6f | text=%s",
+                view_name,
+                family,
+                score,
+                description,
+            )
+
+    if len(lato_gaps) != 2 or len(other_gaps) != 2:
+        raise ValueError("CLIP target checker returned an unexpected batch.")
+
+    # Weight the full photo more heavily than the center crop, but reject
+    # strong Lato evidence in either view. Broad other-seaweed competition
+    # remains a guard. This is a provisional heuristic, NOT identification.
+    eligible = _passes_guso_guard(
+        lato_gaps[0], lato_gaps[1], other_gaps[0], other_gaps[1]
+    )
+    return {
+        "status": "eligible" if eligible else "uncertain",
+        "full_gap": lato_gaps[0],
+        "center_gap": lato_gaps[1],
+        "full_other_gap": other_gaps[0],
+        "center_other_gap": other_gaps[1],
     }
 
 
@@ -396,6 +667,9 @@ def check_image_eligibility(image: Image.Image) -> dict:
     scores = _family_scores(logits)
 
     status, margin = _decide_eligibility(scores)
+    debug_steps = [f"S1={status}, gap={margin:+.2f} (need +3.00)"]
+
+    logger.warning("gUSo CLIP BUILD: %s", CLIP_DEBUG_BUILD)
 
     # Diagnostic logging only: leave the existing CLIP decision unchanged.
     # These are raw similarity-derived group scores, not percentages.
@@ -440,17 +714,48 @@ def check_image_eligibility(image: Image.Image) -> dict:
             subject["full_gap"],
             subject["center_gap"],
         )
+        debug_steps.append(
+            f"S2={subject['status']}, full={subject['full_gap']:+.2f}, "
+            f"center={subject['center_gap']:+.2f} (both >=0, full >=1 or center >=2.5)"
+        )
         if subject["status"] != "eligible":
+            status = "uncertain"
+
+    # Stage 3: being seaweed is insufficient for gUSo. Compare appearance
+    # against common non-target seaweeds, especially Lato/Caulerpa. This is
+    # conservative screening, NOT independent species identification.
+    if status == "eligible":
+        target = _check_target_guso_appearance(rgb_image, processor, model)
+        logger.warning(
+            "gUSo CLIP TARGET FINAL: status=%s | "
+            "full_lato_gap=%.6f | center_lato_gap=%.6f | "
+            "full_other_gap=%.6f | center_other_gap=%.6f",
+            target["status"],
+            target["full_gap"],
+            target["center_gap"],
+            target["full_other_gap"],
+            target["center_other_gap"],
+        )
+        debug_steps.append(
+            f"S3={target['status']}, Guso-Lato "
+            f"full={target['full_gap']:+.2f}, center={target['center_gap']:+.2f} "
+            f"(full >=+0.25, center >=-0.75, weighted >=+0.10); Guso-other "
+            f"full={target['full_other_gap']:+.2f}, "
+            f"center={target['center_other_gap']:+.2f} (both need >=-2.00)"
+        )
+        if target["status"] != "eligible":
             status = "uncertain"
 
     return {
         "status": status,
         "margin": round(margin, 3),
         "scores": scores,
+        # Only consumed by the rejection message in local debug builds.
+        "diagnostics": " | ".join(debug_steps),
     }
 
 
-def _unverified_result(status: str) -> dict:
+def _unverified_result(status: str, diagnostics: str = "") -> dict:
     """Return a response without producing a quality prediction."""
 
     if status == "not_seaweed":
@@ -460,8 +765,17 @@ def _unverified_result(status: str) -> dict:
         )
     else:
         message = (
-            "Image content is uncertain. Please upload a clearer "
-            "photo of KAPPAPHYCUS (guso) for quality classification."
+            "Could not confirm that this is an appropriate KAPPAPHYCUS "
+            "(guso) sample. Other seaweeds such as lato are not "
+            "supported. Please upload a clear close-up photo of guso."
+        )
+
+    # Temporary in-app debug text: preserves the existing JSON response keys
+    # and lets the tester see the exact rejecting stage without PowerShell.
+    if CLIP_DEBUG_APP_MESSAGE and diagnostics:
+        message += (
+            f"\n\n[DEV CLIP {CLIP_DEBUG_BUILD}] "
+            + diagnostics
         )
 
     return {
@@ -531,7 +845,8 @@ def classify_image(
     # Do not produce a quality result for rejected/uncertain images.
     if eligibility["status"] != "eligible":
         return _unverified_result(
-            eligibility["status"]
+            eligibility["status"],
+            eligibility.get("diagnostics", ""),
         )
 
     # The selected MobileNetV3 checkpoint predicts quality only.
